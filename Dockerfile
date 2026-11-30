@@ -11,7 +11,9 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN pip install --upgrade pip && pip install -r requirements.txt \
+    # The app never installs packages at runtime, so drop the installers.
+    && (pip uninstall -y pip setuptools wheel || true)
 
 # ---- Stage 2: minimal runtime, no compilers, non-root ----
 FROM python:3.12-slim AS runtime
@@ -22,6 +24,13 @@ LABEL org.opencontainers.image.title="sacco-transactions-api" \
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH"
+
+# Pick up Debian security fixes released after the base image was built, and
+# remove pip/setuptools from the system Python (not needed at runtime).
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && (python -m pip uninstall -y pip setuptools wheel || true)
 
 RUN groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app

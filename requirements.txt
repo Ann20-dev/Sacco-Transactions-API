@@ -1,6 +1,7 @@
-fastapi==0.115.12
-uvicorn[standard]==0.34.2
+fastapi==0.165.0
+starlette>=1.6.0  # security floor (CVE-2025-62727, CVE-2026-48818, CVE-2026-54283)
+uvicorn[standard]==0.55.0
 sqlalchemy==2.0.41
-psycopg[binary]==3.2.9
-pydantic==2.11.5
-prometheus-client==0.22.0
+psycopg[binary]==3.3.9
+pydantic==2.14.4
+prometheus-client==0.26.0
