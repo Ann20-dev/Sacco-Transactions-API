@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sacco-api.fullname" . }}
+  labels: {{- include "sacco-api.labels" . | nindent 4 }}
+data:
+  {{- range $k, $v := .Values.config }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sacco-api.fullname" . }}-changelog
+  labels: {{- include "sacco-api.labels" . | nindent 4 }}
+data:
+  {{- (.Files.Glob "changelog/*.yaml").AsConfig | nindent 2 }}

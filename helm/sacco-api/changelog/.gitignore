@@ -1,0 +1,4 @@
+# Helm cannot read files outside the chart, so copy the changelog in before packaging:
+#   cp liquibase/changelog/db.changelog-master.yaml liquibase/changelog/changes/*.yaml helm/sacco-api/changelog/
+*
+!.gitignore

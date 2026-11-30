@@ -1,0 +1,21 @@
+# kubectl apply -k k8s/
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: sacco
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - secret.yaml
+  - postgres.yaml
+  - deployment.yaml
+  - service.yaml
+
+# The liquibase-changelog ConfigMap is created by scripts/kind-up.sh from
+# liquibase/changelog (kustomize can't read files outside this folder).
+
+# To deploy the CI-built image instead of the local one:
+# images:
+#   - name: sacco-transactions-api
+#     newName: ghcr.io/ann20-dev/sacco-transactions-api
+#     newTag: latest

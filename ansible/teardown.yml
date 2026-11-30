@@ -1,0 +1,41 @@
+# Terminate everything provision.yml created so nothing is left billing.
+#   ansible-playbook teardown.yml
+- name: Tear down SACCO demo resources
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Find instances tagged for this project
+      amazon.aws.ec2_instance_info:
+        region: "{{ aws_region }}"
+        filters:
+          "tag:Project": "{{ project_tag }}"
+          instance-state-name: [pending, running, stopping, stopped]
+      register: found
+
+    - name: Terminate instances (EBS root volume is deleted with them)
+      amazon.aws.ec2_instance:
+        region: "{{ aws_region }}"
+        instance_ids: "{{ found.instances | map(attribute='instance_id') | list }}"
+        state: absent
+        wait: true
+      when: found.instances | length > 0
+
+    - name: Delete security group
+      amazon.aws.ec2_security_group:
+        name: "{{ security_group_name }}"
+        region: "{{ aws_region }}"
+        state: absent
+
+    - name: Check for anything left behind
+      amazon.aws.ec2_instance_info:
+        region: "{{ aws_region }}"
+        filters:
+          "tag:Project": "{{ project_tag }}"
+          instance-state-name: [pending, running, stopping, stopped]
+      register: leftover
+
+    - name: Confirm clean state
+      ansible.builtin.assert:
+        that: leftover.instances | length == 0
+        success_msg: "All SACCO demo instances are terminated."
+        fail_msg: "Instances still exist: {{ leftover.instances | map(attribute='instance_id') | list }}"

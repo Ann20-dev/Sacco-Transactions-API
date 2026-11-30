@@ -1,0 +1,106 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sacco-api
+  namespace: sacco
+  labels:
+    app: sacco-api
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: sacco-api
+  template:
+    metadata:
+      labels:
+        app: sacco-api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Applies pending Liquibase changesets before the app starts. Liquibase's
+        # DATABASECHANGELOGLOCK table keeps the two replicas from racing.
+        - name: migrate
+          image: liquibase/liquibase:4.31
+          securityContext:
+            runAsUser: 1001 # liquibase image user
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          envFrom:
+            - configMapRef: { name: sacco-api-config }
+            - secretRef: { name: sacco-db-credentials }
+          args:
+            - --changelog-file=db.changelog-master.yaml
+            - --search-path=/liquibase/changelog
+            - --url=jdbc:postgresql://$(POSTGRES_HOST):$(POSTGRES_PORT)/$(POSTGRES_DB)
+            - --username=$(POSTGRES_USER)
+            - --password=$(POSTGRES_PASSWORD)
+            - --contexts=$(LIQUIBASE_CONTEXTS)
+            - update
+          volumeMounts:
+            - name: changelog
+              mountPath: /liquibase/changelog
+      containers:
+        - name: api
+          image: sacco-transactions-api:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef: { name: sacco-api-config }
+            - secretRef: { name: sacco-db-credentials }
+          env:
+            - name: DATABASE_URL
+              value: postgresql+psycopg://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(POSTGRES_HOST):$(POSTGRES_PORT)/$(POSTGRES_DB)
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 256Mi }
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 3
+            failureThreshold: 20
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 4
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: changelog
+          projected:
+            sources:
+              - configMap:
+                  name: liquibase-changelog
+                  items:
+                    - { key: db.changelog-master.yaml, path: db.changelog-master.yaml }
+                    - { key: 001-create-members.yaml, path: changes/001-create-members.yaml }
+                    - { key: 002-create-transactions.yaml, path: changes/002-create-transactions.yaml }
+                    - { key: 003-seed-mock-members.yaml, path: changes/003-seed-mock-members.yaml }

@@ -1,0 +1,99 @@
+# Local stack: Postgres -> Liquibase migrations -> API, plus Prometheus/Grafana/Loki.
+#   docker compose up -d --build                 # app + db only
+#   docker compose --profile monitoring up -d    # add Prometheus, Grafana, Loki
+name: sacco
+
+x-db-env: &db-env
+  POSTGRES_USER: ${POSTGRES_USER:-sacco}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sacco}
+  POSTGRES_DB: ${POSTGRES_DB:-sacco}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment: *db-env
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    image: liquibase/liquibase:4.31
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./liquibase/changelog:/liquibase/changelog:ro
+    command:
+      - --changelog-file=db.changelog-master.yaml
+      - --search-path=/liquibase/changelog
+      - --url=jdbc:postgresql://db:5432/${POSTGRES_DB:-sacco}
+      - --username=${POSTGRES_USER:-sacco}
+      - --password=${POSTGRES_PASSWORD:-sacco}
+      - --contexts=dev
+      - update
+
+  api:
+    build: .
+    image: sacco-transactions-api:local
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-sacco}:${POSTGRES_PASSWORD:-sacco}@db:5432/${POSTGRES_DB:-sacco}
+      LOG_LEVEL: INFO
+    ports:
+      - "8000:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  prometheus:
+    image: prom/prometheus:v3.4.1
+    profiles: [monitoring]
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:12.0.1
+    profiles: [monitoring]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on: [prometheus, loki]
+
+  loki:
+    image: grafana/loki:3.5.1
+    profiles: [monitoring]
+    command: -config.file=/etc/loki/local-config.yaml
+    ports:
+      - "3100:3100"
+
+  promtail:
+    image: grafana/promtail:3.5.1
+    profiles: [monitoring]
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - ./monitoring/loki/promtail.yml:/etc/promtail/config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on: [loki]
+
+volumes:
+  pgdata:

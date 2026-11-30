@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+.env
+*.retry
+ansible/inventory/generated.ini
+ansible/.ec2_state.json
+*.pem

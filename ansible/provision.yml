@@ -1,0 +1,158 @@
+# Create the EC2 instance, install Docker + k3s and deploy the app.
+#   ansible-galaxy collection install -r requirements.yml
+#   ansible-playbook provision.yml
+# Remove everything afterwards with: ansible-playbook teardown.yml
+- name: Provision EC2 instance
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Refuse to run with the placeholder CIDR
+      ansible.builtin.assert:
+        that: allowed_cidr is not search('CHANGE_ME')
+        fail_msg: Set allowed_cidr in group_vars/all.yml to your own IP (x.x.x.x/32).
+
+    - name: Find the latest Ubuntu 24.04 AMI
+      amazon.aws.ec2_ami_info:
+        region: "{{ aws_region }}"
+        owners: ["099720109477"] # Canonical
+        filters:
+          name: ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*
+          state: available
+      register: amis
+
+    - name: Security group (SSH + API NodePort from your IP only)
+      amazon.aws.ec2_security_group:
+        name: "{{ security_group_name }}"
+        description: SACCO demo
+        region: "{{ aws_region }}"
+        rules:
+          - { proto: tcp, ports: [22], cidr_ip: "{{ allowed_cidr }}" }
+          - { proto: tcp, ports: [30080], cidr_ip: "{{ allowed_cidr }}" }
+        tags:
+          Project: "{{ project_tag }}"
+      register: sg
+
+    - name: Launch instance
+      amazon.aws.ec2_instance:
+        name: sacco-demo
+        region: "{{ aws_region }}"
+        image_id: "{{ (amis.images | sort(attribute='creation_date') | last).image_id }}"
+        instance_type: "{{ instance_type }}"
+        key_name: "{{ key_name }}"
+        security_group: "{{ sg.group_id }}"
+        network:
+          assign_public_ip: true
+        volumes:
+          - device_name: /dev/sda1
+            ebs: { volume_size: 20, volume_type: gp3, delete_on_termination: true }
+        metadata_options:
+          http_tokens: required # IMDSv2 only
+        tags:
+          Project: "{{ project_tag }}"
+        wait: true
+        state: running
+      register: ec2
+
+    - name: Add instance to in-memory inventory
+      ansible.builtin.add_host:
+        name: "{{ ec2.instances[0].public_ip_address }}"
+        groups: sacco
+        ansible_user: "{{ ssh_user }}"
+        ansible_ssh_private_key_file: "{{ ssh_private_key }}"
+
+    - name: Wait for SSH
+      ansible.builtin.wait_for:
+        host: "{{ ec2.instances[0].public_ip_address }}"
+        port: 22
+        timeout: 300
+
+- name: Install Docker and k3s, deploy the app
+  hosts: sacco
+  become: true
+  tasks:
+    - name: Install Docker and prerequisites
+      ansible.builtin.apt:
+        name: [docker.io, curl, ca-certificates]
+        state: present
+        update_cache: true
+
+    - name: Enable Docker
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Let the SSH user run docker
+      ansible.builtin.user:
+        name: "{{ ansible_user }}"
+        groups: docker
+        append: true
+
+    - name: Download k3s installer
+      ansible.builtin.get_url:
+        url: https://get.k3s.io
+        dest: /usr/local/bin/k3s-install.sh
+        mode: "0755"
+
+    - name: Install k3s
+      ansible.builtin.command: /usr/local/bin/k3s-install.sh
+      environment:
+        INSTALL_K3S_VERSION: "{{ k3s_version }}"
+        INSTALL_K3S_EXEC: "--write-kubeconfig-mode 0640 --disable traefik"
+      args:
+        creates: /usr/local/bin/k3s
+
+    - name: Wait for the node to be Ready
+      ansible.builtin.command: k3s kubectl wait --for=condition=Ready node --all --timeout=180s
+      changed_when: false
+
+    - name: Copy manifests and Liquibase changelog
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../{{ item }}"
+        dest: "{{ remote_app_dir }}/"
+        mode: preserve
+      loop: [k8s, liquibase]
+
+    - name: Create overlay directory
+      ansible.builtin.file:
+        path: "{{ remote_app_dir }}/overlay"
+        state: directory
+        mode: "0755"
+
+    - name: Write an overlay that points at the registry image
+      ansible.builtin.copy:
+        dest: "{{ remote_app_dir }}/overlay/kustomization.yaml"
+        content: |
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ../k8s
+          images:
+            - name: sacco-transactions-api
+              newName: {{ app_image }}
+              newTag: {{ app_image_tag }}
+        mode: "0644"
+
+    - name: Apply namespace and Liquibase changelog ConfigMap
+      ansible.builtin.shell: |
+        set -euo pipefail
+        k3s kubectl apply -f k8s/namespace.yaml
+        k3s kubectl -n sacco create configmap liquibase-changelog \
+          --from-file=liquibase/changelog/ --from-file=liquibase/changelog/changes/ \
+          --dry-run=client -o yaml | k3s kubectl apply -f -
+      args:
+        chdir: "{{ remote_app_dir }}"
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Deploy the app
+      ansible.builtin.command: k3s kubectl apply -k {{ remote_app_dir }}/overlay
+      changed_when: true
+
+    - name: Wait for rollout
+      ansible.builtin.command: k3s kubectl -n sacco rollout status deployment/sacco-api --timeout=300s
+      changed_when: false
+
+    - name: Show where the API is
+      ansible.builtin.debug:
+        msg: "curl http://{{ inventory_hostname }}:30080/health  (run teardown.yml when done!)"

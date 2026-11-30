@@ -1,0 +1,9 @@
+# kind create cluster --name sacco --config k8s/kind-config.yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080 # NodePort of the sacco-api Service
+        hostPort: 8080
+        protocol: TCP

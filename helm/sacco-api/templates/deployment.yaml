@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sacco-api.fullname" . }}
+  labels: {{- include "sacco-api.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: {{- include "sacco-api.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "sacco-api.selector" . | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      {{- if .Values.migrations.enabled }}
+      initContainers:
+        - name: migrate
+          image: {{ .Values.migrations.image }}
+          securityContext:
+            runAsUser: 1001
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          envFrom:
+            - configMapRef: { name: {{ include "sacco-api.fullname" . }} }
+            - secretRef: { name: {{ include "sacco-api.secretName" . }} }
+          args:
+            - --changelog-file=db.changelog-master.yaml
+            - --search-path=/liquibase/changelog
+            - --url=jdbc:postgresql://$(POSTGRES_HOST):$(POSTGRES_PORT)/$(POSTGRES_DB)
+            - --username=$(POSTGRES_USER)
+            - --password=$(POSTGRES_PASSWORD)
+            - --contexts=$(LIQUIBASE_CONTEXTS)
+            - update
+          volumeMounts:
+            - { name: changelog, mountPath: /liquibase/changelog }
+      {{- end }}
+      containers:
+        - name: api
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 8000 }
+          envFrom:
+            - configMapRef: { name: {{ include "sacco-api.fullname" . }} }
+            - secretRef: { name: {{ include "sacco-api.secretName" . }} }
+          env:
+            - name: DATABASE_URL
+              value: postgresql+psycopg://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(POSTGRES_HOST):$(POSTGRES_PORT)/$(POSTGRES_DB)
+          securityContext:
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 3
+            failureThreshold: 20
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 15
+            failureThreshold: 4
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.migrations.enabled }}
+        - name: changelog
+          projected:
+            sources:
+              - configMap:
+                  name: {{ include "sacco-api.fullname" . }}-changelog
+                  items:
+                    - { key: db.changelog-master.yaml, path: db.changelog-master.yaml }
+                    {{- range $path, $_ := .Files.Glob "changelog/*.yaml" }}
+                    {{- $name := base $path }}
+                    {{- if ne $name "db.changelog-master.yaml" }}
+                    - { key: {{ $name }}, path: changes/{{ $name }} }
+                    {{- end }}
+                    {{- end }}
+        {{- end }}

@@ -1,0 +1,25 @@
+groups:
+  - name: sacco-api
+    rules:
+      - alert: SaccoApiHighErrorRate
+        # Share of 5xx responses over the last 5 minutes.
+        expr: |
+          (
+            sum(rate(http_requests_total{job="sacco-api", status=~"5.."}[5m]))
+            /
+            sum(rate(http_requests_total{job="sacco-api"}[5m]))
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SACCO API error rate above 5%"
+          description: "{{ $value | humanizePercentage }} of requests are failing with 5xx."
+
+      - alert: SaccoApiDown
+        expr: up{job="sacco-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SACCO API target is down"

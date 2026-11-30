@@ -1,0 +1,25 @@
+databaseChangeLog:
+  # Mock data only, loaded in dev. Run Liquibase with --contexts=prod to skip it.
+  - changeSet:
+      id: 003-seed-mock-members
+      author: sacco-api
+      context: dev
+      changes:
+        - insert:
+            tableName: members
+            columns:
+              - column: { name: member_number, value: SAC-DEMO0001 }
+              - column: { name: full_name, value: Demo Member One }
+              - column: { name: phone, value: "+254700000001" }
+              - column: { name: balance, valueNumeric: 5000.00 }
+        - insert:
+            tableName: members
+            columns:
+              - column: { name: member_number, value: SAC-DEMO0002 }
+              - column: { name: full_name, value: Demo Member Two }
+              - column: { name: phone, value: "+254700000002" }
+              - column: { name: balance, valueNumeric: 12500.50 }
+      rollback:
+        - delete:
+            tableName: members
+            where: member_number IN ('SAC-DEMO0001', 'SAC-DEMO0002')
