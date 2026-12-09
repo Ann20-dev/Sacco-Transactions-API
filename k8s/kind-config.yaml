@@ -7,3 +7,11 @@ nodes:
       - containerPort: 30080 # NodePort of the sacco-api Service
         hostPort: 8080
         protocol: TCP
+      # Monitoring (k8s/monitoring). Host ports differ from Docker Compose's
+      # 3000/9090 so both stacks can run at the same time.
+      - containerPort: 30300 # Grafana
+        hostPort: 3001
+        protocol: TCP
+      - containerPort: 30900 # Prometheus
+        hostPort: 9091
+        protocol: TCP
