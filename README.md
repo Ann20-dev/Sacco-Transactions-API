@@ -249,9 +249,11 @@ enforced. It then installs Docker and k3s, and deploys the same manifests using 
 image from GHCR.
 
 ```bash
-pip install ansible boto3
 cd ansible
+python3 -m venv .venv && . .venv/bin/activate
+pip install ansible-core boto3
 ansible-galaxy collection install -r requirements.yml
+aws configure                    # or: aws login
 # edit group_vars/all.yml: allowed_cidr, key_name, ssh_private_key, app_image
 ansible-playbook provision.yml
 ansible-playbook teardown.yml   # terminates the instance + deletes the SG, then verifies
