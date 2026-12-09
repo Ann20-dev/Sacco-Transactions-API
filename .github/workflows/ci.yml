@@ -124,6 +124,12 @@ jobs:
           context: .
           load: true
           tags: sacco-api:scan
+          # Always rebuild the runtime stage (and pull the latest base image) so the
+          # apt-get upgrade layer picks up new Debian security fixes. A cached layer
+          # would keep old packages and fail Trivy. The pip stage stays cached, and
+          # the push step below reuses this fresh layer from the cache.
+          pull: true
+          no-cache-filters: runtime
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
