@@ -201,11 +201,16 @@ expects are listed at the top of the file.
 Prerequisites: [kind](https://kind.sigs.k8s.io/) and kubectl.
 
 ```bash
-scripts/kind-up.sh        # creates the cluster, builds + loads the image, deploys
+scripts/kind-up.sh        # creates the cluster, builds + loads the image, deploys app + monitoring
 curl localhost:8080/health
 kubectl -n sacco get pods
+kubectl -n monitoring get pods
 scripts/kind-down.sh      # delete the cluster
 ```
+
+Set `MONITORING=0` to deploy only the app. The kind port mappings are fixed when the
+cluster is created, so if you created the cluster before monitoring was added, run
+`scripts/kind-down.sh` first.
 
 What gets deployed ([`k8s/`](k8s)):
 - **Deployment**: 2 replicas, rolling update with `maxUnavailable: 0`, non-root,
@@ -218,6 +223,13 @@ What gets deployed ([`k8s/`](k8s)):
 - **ConfigMap** (non-secret settings) and **Secret** (DB credentials).
 - **Service**: NodePort 30080, mapped to `localhost:8080` by the kind config.
 - **Postgres StatefulSet** with a PVC, for the local cluster only.
+- **Monitoring** ([`k8s/monitoring/`](k8s/monitoring), namespace `monitoring`):
+  Prometheus finds the API pods through the Kubernetes API using the
+  `prometheus.io/*` pod annotations; a Promtail DaemonSet ships the API containers'
+  logs to Loki; Grafana loads the same dashboard as Docker Compose. Prometheus and
+  Promtail can only list pods in the `sacco` namespace (a Role, not a ClusterRole).
+  The dashboard, Grafana provisioning and alert rules are shared with Docker Compose:
+  `kind-up.sh` turns the files in `monitoring/` into ConfigMaps.
 
 **Helm (optional):** [`helm/sacco-api`](helm/sacco-api) packages the API for an existing
 Postgres:
@@ -256,11 +268,15 @@ docker compose --profile monitoring up -d
 scripts/load-test.sh http://localhost:8000 300   # generate traffic
 ```
 
-| UI | URL |
-|---|---|
-| Grafana (admin / `GRAFANA_ADMIN_PASSWORD`, default `admin`) | http://localhost:3000 |
-| Prometheus | http://localhost:9090 |
-| Alerts | http://localhost:9090/alerts |
+On kind, `scripts/kind-up.sh` deploys the same stack; use
+`scripts/load-test.sh http://localhost:8080 300` for traffic. The host ports differ so
+both can run at once:
+
+| UI | Docker Compose | kind |
+|---|---|---|
+| Grafana (admin / `admin`; Compose uses `GRAFANA_ADMIN_PASSWORD` if set) | http://localhost:3000 | http://localhost:3001 |
+| Prometheus | http://localhost:9090 | http://localhost:9091 |
+| Alerts | http://localhost:9090/alerts | http://localhost:9091/alerts |
 
 The **SACCO API** dashboard is provisioned automatically and shows:
 request rate, error rate (4xx/5xx), p50/p95/p99 response time, transaction volume by
@@ -312,7 +328,7 @@ Dockerfile            Multi-stage, non-root image
 docker-compose.yml    db + migrate + api (+ monitoring profile)
 .github/workflows/    GitHub Actions CI
 Jenkinsfile           Same pipeline for Jenkins
-k8s/                  Kubernetes manifests (kustomize)
+k8s/                  Kubernetes manifests (kustomize); k8s/monitoring/ for the kind cluster
 helm/sacco-api/       Helm chart
 ansible/              EC2 + k3s provisioning and teardown
 monitoring/           Prometheus config + alert rules, Grafana provisioning, Promtail

@@ -1,0 +1,16 @@
+# kubectl apply -k k8s/monitoring/
+# Prometheus, Grafana, Loki and Promtail for the local cluster.
+#
+# The dashboard, Grafana provisioning files and alert rules are shared with Docker
+# Compose and live in monitoring/. scripts/kind-up.sh turns them into ConfigMaps
+# (kustomize can't read files outside this folder):
+#   grafana-datasources, grafana-dashboard-provider, grafana-dashboards, prometheus-rules
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - prometheus.yaml
+  - loki.yaml
+  - promtail.yaml
+  - grafana.yaml
